@@ -1007,7 +1007,7 @@ declare const TOKEN_CLASSES: readonly (readonly [
 
 declare const TRAJECTORY_SCHEMA_VERSION = "trajectory-v1";
 
-declare const TREE_VERSION = 11;
+declare const TREE_VERSION = 12;
 
 interface Task {
   background: boolean;
