@@ -4,7 +4,7 @@ import type {
   TrajectoryDocument,
   TrajectoryWithSteps,
 } from "../types.ts";
-import { clipText } from "../clipText.ts";
+import { head } from "../convert/message.ts";
 import {
   agentIdOf,
   argOf,
@@ -89,7 +89,7 @@ export function treeContext(document: TrajectoryDocument): TreeContext {
             action.canonical?.subagent?.agent_name;
           if (name == null) {
             const message = argOf(action, "message")?.split("\n", 1)[0];
-            if (message !== undefined) name = clipText(message, 60);
+            if (message !== undefined) name = head(message, 60);
           }
           if (id && name) agents.set(id, name);
         }

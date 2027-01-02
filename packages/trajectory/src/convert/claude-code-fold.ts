@@ -20,6 +20,7 @@
 // the one most output came from.
 import { isObj, num, parseObj, str, toJson, type Json } from "./json.ts";
 import { lineCounts } from "./line-counts.ts";
+import { head } from "./message.ts";
 import type {
   Action,
   CanonicalAction,
@@ -32,7 +33,6 @@ import type {
 } from "../types.ts";
 import { withoutTag } from "../tree/scan.ts";
 import { NAMESPACE, finish, type LogFold, type Usage } from "./shared.ts";
-import { clipText } from "../clipText.ts";
 import {
   MESSAGE_NAMESPACE,
   channelSteps,
@@ -1057,7 +1057,7 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
         }
         if (c.is_error === true) {
           action.errored = true;
-          action.error = { message: clipText(preview, 2000) };
+          action.error = { message: head(preview, 2000) };
         }
         if (at) action.end_time = at;
         const ended = results.length === 1 ? endedOf(o) : undefined;
