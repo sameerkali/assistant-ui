@@ -9,6 +9,7 @@ import {
   agentIdOf,
   argOf,
   kindOf,
+  mediaLabel,
   outputOf,
   skillNameOf,
   stateOf,
@@ -21,7 +22,7 @@ import {
   type TrajectoryLineage,
 } from "./document.ts";
 import { proseOf } from "./markdown.ts";
-import { taskState, type CallNode, type Notice } from "./nodes.ts";
+import { taskState, type CallNode, type Notice, type Prose } from "./nodes.ts";
 import {
   isBackground,
   noticeOf,
@@ -31,11 +32,13 @@ import {
 
 export const said = (step: Step) =>
   (step.content ?? [])
-    .map((part) =>
-      part.action_id === undefined && (part.type ?? "text") === "text"
-        ? (part.text ?? "")
-        : "",
-    )
+    .map((part) => {
+      if (part.action_id !== undefined) return "";
+      if (part.text && ((part.type ?? "text") === "text" || part.source))
+        return part.text;
+      const label = mediaLabel(part);
+      return label ? `\n${label}\n` : "";
+    })
     .join("")
     .trim();
 
@@ -49,6 +52,8 @@ const SKILL_BASE = /^Base directory for this skill: [^\n]*\n*/;
  * or highlighting.
  */
 export interface TreeContext {
+  /** How a notification's result is read; as Markdown unless given. */
+  read?: (text: string) => Prose;
   lineage: TrajectoryLineage;
   agents: Map<string, string>;
   /** Each call of the shown run and its subagents, with the calls (outermost first) that hold it. */
@@ -147,15 +152,14 @@ export function foldKeyOf(
   context: TreeContext,
 ): string {
   const notices = context.notices.get(action.action_id);
+  const said = notices?.map((notice) => noticeOf(notice, context.read));
   const kind = kindOf(action);
   return JSON.stringify([
-    notices ?? null,
+    said ?? null,
     kind === "skill"
       ? (context.skills.get(action.action_id)?.instructions ?? null)
       : null,
-    kind === "task"
-      ? (progressOf(action, entry, context, notices?.map(noticeOf)) ?? null)
-      : null,
+    kind === "task" ? (progressOf(action, entry, context, said) ?? null) : null,
   ]);
 }
 
@@ -167,7 +171,8 @@ export function foldOnto(
   context: TreeContext,
 ) {
   const notices = context.notices.get(action.action_id);
-  if (notices?.length) call.notices = notices.map(noticeOf);
+  if (notices?.length)
+    call.notices = notices.map((notice) => noticeOf(notice, context.read));
   const instructions = context.skills.get(action.action_id)?.instructions;
   if (instructions !== undefined && call.kind === "skill")
     call.instructions = proseOf(instructions);
@@ -193,7 +198,8 @@ function progressOf(
     ...(notices && { notices }),
     task: { background: isBackground(action), output: !!outputOf(action) },
   });
-  if (state.state !== "running") return undefined;
+  if (state.state !== "running" && state.state !== "background")
+    return undefined;
   const children =
     context.lineage.byAction.get(
       trajectoryActionKey(entry.trajectory_id, action.action_id),

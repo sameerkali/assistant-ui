@@ -13,22 +13,43 @@ import {
 } from "react";
 import { TerminalIcon } from "lucide-react";
 import {
+  commandState,
+  stateWord,
+  statusOf,
+  stopOf,
+  type Stops,
+} from "../tree/background.ts";
+import {
   textOf,
   type CallNode,
+  type Notice,
   type Piece,
   type Shell,
 } from "../tree/nodes.ts";
 import { anchorAt, CallResponse } from "./call-response.tsx";
 import {
+  across,
+  columns,
   CommandCode,
   copyExact,
   DiffLineRow,
   GUIDE,
+  guideAt,
+  hangOf,
   tidy,
 } from "./command-lines.tsx";
 import { glued, plain } from "./command-text.ts";
 import { cn, linesOf, TokenSpan, type Token } from "./content.tsx";
-import { ICON, ROW, ROW_BASE, STATE_COLOR } from "./rows.tsx";
+import { TaskChip } from "./progress.tsx";
+import {
+  ICON,
+  QUIET,
+  QUIET_OPACITY,
+  ROW,
+  ROW_BASE,
+  RUNNING,
+  STATE_COLOR,
+} from "./rows.tsx";
 import { sedSpansIn, type SedSpan, type Substitution } from "./sed.ts";
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -80,8 +101,8 @@ function useStatementBoxes(
                 height: r.height,
               });
             }
-            const span = Number(bodyEl.dataset["bodyLines"] ?? 1);
-            g += span - 1;
+            const span = Number(bodyEl.dataset["bodyLines"]) || 1;
+            g += Math.max(span, 1) - 1;
             continue;
           }
           const line = box.querySelector(`[data-command-line="${g}"]`);
@@ -146,14 +167,31 @@ const STATEMENT = {
   failedHover: "bg-red-600/[0.14] dark:bg-red-400/20",
 };
 
+/** A command, drawn again only when it or its own stop changes. */
 export const ShellCommand = memo(function ShellCommand({
   call,
   shell,
+  stops,
 }: {
   call: CallNode;
   shell: Shell;
+  stops: Stops;
 }) {
-  const state = call.status;
+  const stop = useMemo(() => stopOf(call, stops), [call, stops]);
+  return <CommandRow call={call} shell={shell} stop={stop} />;
+});
+
+const CommandRow = memo(function CommandRow({
+  call,
+  shell,
+  stop,
+}: {
+  call: CallNode;
+  shell: Shell;
+  stop: Notice | undefined;
+}) {
+  const task = useMemo(() => commandState(call, stop), [call, stop]);
+  const state = statusOf(call, task);
   const { statements, role: rowRole } = shell;
   const skipped = useMemo(() => new Set(shell.skipped), [shell.skipped]);
   const readLines = useMemo(() => new Map(shell.quiet), [shell.quiet]);
@@ -189,7 +227,7 @@ export const ShellCommand = memo(function ShellCommand({
   const row = useRef<HTMLButtonElement>(null);
   const onClick = (event: MouseEvent) => {
     const i = !statements || event.detail === 0 ? -1 : (under(event) ?? -2);
-    if (i === -2 || (i >= 0 && statements![i]!.state === "skipped")) {
+    if (i === -2 || (i >= 0 && statements?.[i]?.state === "skipped")) {
       return setOpened(undefined);
     }
     setOpened(opened === i ? undefined : i);
@@ -225,7 +263,7 @@ export const ShellCommand = memo(function ShellCommand({
         data-status={state}
         aria-haspopup="dialog"
         aria-expanded={opened !== undefined}
-        aria-label={`${shell.description ?? first.split("\n", 1)[0] ?? ""}: show the response`}
+        aria-label={`${shell.description ?? first.split("\n", 1)[0] ?? ""}${task ? `, ${stateWord(task)}` : state === "unknown" ? "" : `, ${state}`}: show the response`}
         title={
           hovered?.state === "skipped"
             ? SKIPPED
@@ -247,7 +285,10 @@ export const ShellCommand = memo(function ShellCommand({
           statements ? ROW_BASE : ROW,
           !statements &&
             rowRole === "read" &&
-            "opacity-[0.48] transition-opacity duration-150 hover:opacity-100 focus-visible:opacity-100",
+            cn(
+              QUIET_OPACITY,
+              "transition-opacity duration-150 hover:opacity-100 focus-visible:opacity-100",
+            ),
         )}
       >
         <span
@@ -256,7 +297,9 @@ export const ShellCommand = memo(function ShellCommand({
               ? "Failed"
               : state === "done"
                 ? "Done"
-                : undefined
+                : state === "running"
+                  ? "Running"
+                  : undefined
           }
           onMouseEnter={() => setMarkHover(true)}
           onMouseLeave={() => setMarkHover(false)}
@@ -270,7 +313,8 @@ export const ShellCommand = memo(function ShellCommand({
               !markHover &&
               !focused &&
               hover === undefined &&
-              "opacity-[0.48]",
+              QUIET_OPACITY,
+            state === "running" && RUNNING,
           )}
         >
           <TerminalIcon className={ICON} strokeWidth={1.5} />
@@ -278,7 +322,7 @@ export const ShellCommand = memo(function ShellCommand({
         <span
           ref={box}
           onCopy={(event) => copyExact(event, shell.command)}
-          className="relative flex min-w-0 flex-col"
+          className={cn(QUIET, "relative flex min-w-0 flex-col")}
           style={
             (markHover || focused || (!statements && rowHover)
               ? { "--st-all": 1 }
@@ -289,12 +333,15 @@ export const ShellCommand = memo(function ShellCommand({
         >
           {boxes.map((rects, i) =>
             rects.map((rect, j) => {
-              const failed = statements![i]!.state === "failed";
+              // The boxes are those of the statements measured last: a command that grew may have fewer, or none.
+              const statement = statements?.[i];
+              if (!statement) return null;
+              const failed = statement.state === "failed";
               return (
                 <span
                   key={`${i}-${j}`}
                   aria-hidden
-                  data-statement={statements![i]!.state}
+                  data-statement={statement.state}
                   style={rect}
                   className={cn(
                     "pointer-events-none absolute rounded-[3px]",
@@ -318,9 +365,15 @@ export const ShellCommand = memo(function ShellCommand({
             />
           ))}
         </span>
+        {task ? (
+          <span className="col-start-2 -ms-2 -mt-2">
+            <TaskChip task={task} />
+          </span>
+        ) : null}
       </button>
       <CallResponse
         call={call}
+        task={task}
         {...(opened !== undefined && opened >= 0 && { statement: opened })}
         open={opened !== undefined}
         onClose={() => setOpened(undefined)}
@@ -491,6 +544,8 @@ function CommandPiece({
   );
   const texts = value.split("\n");
   const { kinds, block } = piece;
+  // A block sits in from the command by its own columns and the two of its padding.
+  const edge = block ? -columns(block.at) - 2 : 0;
   const drawn = (
     <CommandCode>
       {lines.map((tokens, i) => {
@@ -503,10 +558,11 @@ function CommandPiece({
               line={line}
               kind={kinds[i] ?? " "}
               text={texts[i] ?? ""}
+              edge={edge}
             />
           );
         }
-        const [start, hang, guides] = line;
+        const [, hang, guides] = line;
         const index = piece.from + i;
         const readIdx = readLines.get(index);
         const text = texts[i] ?? "";
@@ -520,13 +576,12 @@ function CommandPiece({
               display: "block",
               position: "relative",
               minHeight: "1lh",
-              paddingInlineStart: `${start}ch`,
-              textIndent: `-${hang}ch`,
+              ...hangOf(line, text),
               ...(struck
                 ? { opacity: 0.45 }
                 : readIdx !== undefined
                   ? {
-                      opacity: `var(--st-all,var(--st-${readIdx},0.48))`,
+                      opacity: `var(--st-all,var(--st-${readIdx},var(--quiet)))`,
                       transition: "opacity 120ms ease",
                     }
                   : {}),
@@ -571,7 +626,7 @@ function CommandPiece({
                 aria-hidden="true"
                 className={GUIDE}
                 style={{
-                  left: `${column}ch`,
+                  left: guideAt(column, edge),
                   top: wraps ? "1lh" : 0,
                   bottom: 0,
                 }}
@@ -589,13 +644,18 @@ function CommandPiece({
         "data-body-from": piece.from,
         "data-body-lines": piece.count,
       })}
-      className="border-muted-foreground/20 block border-s"
-      // One level under its command, a rule on its left.
+      // One level under its command, a guide on its left. In the code's own font and size, so its `ch` is the code's.
+      className="relative block font-mono text-[12.5px]"
       style={{
-        marginInlineStart: `${block.at}ch`,
-        paddingInlineStart: "calc(2ch - 1px)",
+        marginInlineStart: across(columns(block.at)),
+        paddingInlineStart: "2ch",
       }}
     >
+      <span
+        aria-hidden="true"
+        className={GUIDE}
+        style={{ insetInlineStart: 0, top: 0, bottom: 0 }}
+      />
       {drawn}
     </span>
   );

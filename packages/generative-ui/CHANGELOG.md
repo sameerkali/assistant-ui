@@ -1,5 +1,33 @@
 # @assistant-ui/generative-ui
 
+## 0.0.22
+
+### Patch Changes
+
+- [#12045](https://github.com/assistant-ui/assistant-ui/pull/12045) [`f39f66d`](https://github.com/assistant-ui/assistant-ui/commit/f39f66de882ff170bb4d7306a0e39fa885cd61cd) - A2UI `formatDate` now warns about impossible calendar dates in timestamps instead of displaying a date in the following month. ([@daTuzzo](https://github.com/daTuzzo))
+
+- [#11981](https://github.com/assistant-ui/assistant-ui/pull/11981) [`e8af39c`](https://github.com/assistant-ui/assistant-ui/commit/e8af39c347e5ba8ae0d02e2dc22cebc54af7d2d7) - fix: drop Slack images whose URL does not parse as `http` or `https`, use `"Image"` for blank Slack alt text, and drop Teams images with a missing or blank URL ([@greglum](https://github.com/greglum))
+- Updated dependencies [[`32b1bad`](https://github.com/assistant-ui/assistant-ui/commit/32b1badbf644fda0f267c254a7702a1fa63853c2)]:
+  - assistant-stream@0.3.67
+  - generative-frame@0.0.19
+
+## 0.0.21
+
+### Patch Changes
+
+- [#11973](https://github.com/assistant-ui/assistant-ui/pull/11973) [`20971e8`](https://github.com/assistant-ui/assistant-ui/commit/20971e8c12ccaa74a42169aa80ebfbc8d73b0b14) - Delete the key or clear the root data model when `updateDataModel` omits `value` in A2UI v0.9 and v0.9.1. ([@greglum](https://github.com/greglum))
+
+- [#11912](https://github.com/assistant-ui/assistant-ui/pull/11912) [`9f83130`](https://github.com/assistant-ui/assistant-ui/commit/9f8313069656d5b78d0e59dc1287ae32d0d9dee5) - fix(generative-ui): auto-vivify nested arrays for A2UI JSON Pointer updates ([@daTuzzo](https://github.com/daTuzzo))
+
+- [#11703](https://github.com/assistant-ui/assistant-ui/pull/11703) [`054e434`](https://github.com/assistant-ui/assistant-ui/commit/054e43446ddaebd7a40727f94e4c534278303501) - avoid splitting surrogate pairs when shortening chart labels, table labels and accessible names for native table rows. ([@egg119](https://github.com/egg119))
+
+- [#11958](https://github.com/assistant-ui/assistant-ui/pull/11958) [`6f3d1ed`](https://github.com/assistant-ui/assistant-ui/commit/6f3d1ed51f0b1897471125a4aa166367c9f06be5) - fix(generative-ui): omit empty Slack alerts and list rows while keeping buttons on rows without text ([@greglum](https://github.com/greglum))
+
+- [#11949](https://github.com/assistant-ui/assistant-ui/pull/11949) [`3850931`](https://github.com/assistant-ui/assistant-ui/commit/385093177507a8c0f68179717abeb302a4d1977c) - fix(generative-ui): emit Slack `number_input` bounds as strings with required `is_decimal_allowed` ([@greglum](https://github.com/greglum))
+- Updated dependencies [[`054e434`](https://github.com/assistant-ui/assistant-ui/commit/054e43446ddaebd7a40727f94e4c534278303501), [`d121e49`](https://github.com/assistant-ui/assistant-ui/commit/d121e49ad2bbd976701b459e5dd3a8139e6bc7be), [`09a14d6`](https://github.com/assistant-ui/assistant-ui/commit/09a14d63714ec0e1a993c066c28a18bafa62783c), [`ad65368`](https://github.com/assistant-ui/assistant-ui/commit/ad6536816f73950c3094eb2092d8f4bb0cb4c25e), [`69618b5`](https://github.com/assistant-ui/assistant-ui/commit/69618b5d1bec655df351fded8a7e063a212d596c)]:
+  - generative-frame@0.0.18
+  - assistant-stream@0.3.66
+
 ## 0.0.20
 
 ### Patch Changes

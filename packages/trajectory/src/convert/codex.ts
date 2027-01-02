@@ -19,9 +19,13 @@
 //   response_item *_output           the output and end of the action with that call_id
 //   event_msg item_completed         what a script (the custom_tool_call `exec`, which newer Codex runs its tools from)
 //                                    ran: the command, patch or MCP call, shown in the script's place (addCall)
-//   event_msg token_count            ends a model call: its step's metrics (last_token_usage; input counts the cached)
+//   token_usage_record               the model a model call ran with, where no turn_context said it
+//   event_msg task_started, turn_started   a turn's start
+//   event_msg token_count            ends a model call: its step's metrics (last_token_usage; input counts the cached).
+//                                    Newer Codex writes the outputs of the call's tools before it
 //   event_msg task_complete, turn_aborted   the turn's end: its last agent step completed, or cancelled
-//   event_msg error                  a system step with the error
+//   event_msg error, or a task_complete with an `error`   a system step with the error; the latter ends the turn failed.
+//                                    No turn has both: the event is from before 0.137, the other since 0.145
 //   compacted                        a system step with the compaction's summary
 //
 // One model call (everything the model wrote until its token_count, a tool's output or the next user message) is one
@@ -34,8 +38,13 @@ import type {
   CanonicalAction,
   OutputContentPart,
   Step,
+  TrajectoryStatus,
   TrajectoryWithSteps,
 } from "../types.ts";
+import { launcherSteps, stepFields } from "./claude-code-channels.ts";
+import { isObj, jsonPart, num, parseObj, str, type Json } from "./json.ts";
+import { head } from "./message.ts";
+import { withoutTag } from "../tree/scan.ts";
 import {
   NAMESPACE,
   finish,
@@ -66,17 +75,56 @@ function roleOf(path: string): FileRole | undefined {
     : undefined;
 }
 
-type Json = Record<string, any>;
-const isObj = (v: unknown): v is Json =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | undefined =>
-  typeof v === "string" ? v : undefined;
-const num = (v: unknown): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+const TAGS = ["environment_context", "user_instructions", "turn_aborted"];
 
-/** What Codex writes as the user's but is its own context. */
-const CONTEXT =
-  /^\s*(<environment_context>|<user_instructions>|# AGENTS\.md instructions|<turn_aborted>|<subagent_notification>)/;
+/** Text that is, whole, where Codex is, its instructions, or that it was stopped. */
+function isContext(text: string): boolean {
+  const said = text.trim();
+  // Codex heads a folder's instructions with a line that names it.
+  const block = said.startsWith("# AGENTS.md instructions")
+    ? said.slice(said.indexOf("\n") + 1)
+    : said;
+  const tags = block === said ? TAGS : ["INSTRUCTIONS"];
+  return block !== "" && !tags.reduce(withoutTag, block).trim();
+}
+
+/** The error a turn ended in, which Codex writes on the turn's end. */
+export const turnError = ({ error }: Json) =>
+  isObj(error)
+    ? {
+        message: head(
+          str(error.message)?.trim() || "Something went wrong",
+          2000,
+        ),
+      }
+    : undefined;
+
+/** What Codex tells the model beside a message: a developer's message, or one of nothing but its own context. */
+export const isForModel = ({ role, content }: Json) => {
+  const parts: unknown[] = Array.isArray(content)
+    ? content
+    : [{ text: content }];
+  const isBlank = (part: unknown) =>
+    isObj(part) && str(part.text)?.trim() === "";
+  const said = parts.filter((part) => !isBlank(part));
+  return (
+    role === "developer" ||
+    (said.length > 0 &&
+      said.every((part) => isObj(part) && isContext(str(part.text) ?? "")))
+  );
+};
+
+/** What another agent of the thread's tree wrote to this one: the words of its record, without what is sealed. */
+export const agentWords = (content: unknown): string =>
+  partsOf(content)
+    .flatMap((part) => (part.type === "text" && part.text ? [part.text] : []))
+    .join("\n");
+
+/** The words of a message that is one text and nothing else. */
+const saidIn = (content: unknown): string => {
+  const [one, ...more] = partsOf(content);
+  return one?.type === "text" && !more.length ? (one.text ?? "") : "";
+};
 
 /** A message's content items as parts: text, and images by their URL. */
 function partsOf(content: unknown): OutputContentPart[] {
@@ -153,10 +201,9 @@ function outputOf(
       : undefined;
     return {
       parts: [
-        {
-          type: "text",
-          text: typeof output === "string" ? output : JSON.stringify(output),
-        },
+        typeof output === "string"
+          ? { type: "text", text: output }
+          : jsonPart(output),
       ],
       ...(code !== undefined && { exitCode: code }),
     };
@@ -164,13 +211,63 @@ function outputOf(
   if (Array.isArray(parsed)) return { parts: partsOf(parsed) };
   return {
     parts: [
-      {
-        type: "text",
-        text: typeof raw === "string" ? raw : JSON.stringify(raw),
-      },
+      typeof raw === "string" ? { type: "text", text: raw } : jsonPart(raw),
     ],
   };
 }
+
+/** PowerShell's options that can stand before the script it runs: the name, its shortest form, and if a value follows. */
+const PS_OPTIONS: [name: string, shortest: string, hasValue?: true][] = [
+  ["noprofile", "nop"],
+  ["noprofileloadtime", "noprofilel"],
+  ["nologo", "nol"],
+  ["noexit", "noe"],
+  ["noninteractive", "noni"],
+  ["interactive", "i"],
+  ["login", "l"],
+  ["sta", "sta"],
+  ["mta", "mta"],
+  ["importsystemmodules", "im"],
+  ["executionpolicy", "ex", true],
+  ["ep", "ep", true],
+  ["windowstyle", "w", true],
+  ["workingdirectory", "wo", true],
+  ["wd", "wd", true],
+  ["inputformat", "inp", true],
+  ["if", "if", true],
+  ["outputformat", "o", true],
+  ["of", "of", true],
+  ["configurationname", "config", true],
+  ["configurationfile", "configurationf", true],
+  ["custompipename", "cus", true],
+  ["settingsfile", "settings", true],
+  ["psconsolefile", "psc", true],
+  ["version", "v", true],
+];
+const isPowerShellOptions = (words: string[]) => {
+  for (let i = 0; i < words.length; i++) {
+    const word = /^[-/]{1,2}(\w+)$/.exec(words[i]!)?.[1]?.toLowerCase();
+    const option =
+      word &&
+      PS_OPTIONS.find(
+        ([name, shortest]) =>
+          name.startsWith(word) && word.startsWith(shortest),
+      );
+    if (!option) return false;
+    if (option[2] && ++i === words.length) return false;
+  }
+  return true;
+};
+const isCmdOptions = (words: string[]) =>
+  words.every(
+    (word) =>
+      word[0] === "/" &&
+      // Written together too: `/d/s`.
+      word
+        .slice(1)
+        .split("/")
+        .every((option) => /^([adqsuxy]|[eftv](:\w+)?)$/i.test(option)),
+  );
 
 /** A shell command as one line: the script of `bash -lc <script>` or `powershell.exe -Command <script>`, else its words. */
 function commandOf(v: unknown): string | undefined {
@@ -180,11 +277,16 @@ function commandOf(v: unknown): string | undefined {
   const [shell = "", flag = "", script] = v;
   if (v.length === 3 && /(^|\/)(ba|z)?sh$/.test(shell) && /^-l?c$/.test(flag))
     return script;
+  // After another word it belongs to what runs: `-File build.ps1 -c Release`.
+  const before = v.slice(1, -2);
   if (
     v.length > 2 &&
     ((/(^|[\\/])(powershell|pwsh)(\.exe)?$/i.test(shell) &&
-      /^-c(ommand)?$/i.test(v.at(-2)!)) ||
-      (/(^|[\\/])cmd(\.exe)?$/i.test(shell) && /^\/c$/i.test(v.at(-2)!)))
+      /^-c(ommand)?$/i.test(v.at(-2)!) &&
+      isPowerShellOptions(before)) ||
+      (/(^|[\\/])cmd(\.exe)?$/i.test(shell) &&
+        /^\/c$/i.test(v.at(-2)!) &&
+        isCmdOptions(before)))
   )
     return v.at(-1);
   return v.join(" ");
@@ -255,7 +357,7 @@ function patchOf(changes: Json): string {
 }
 
 /** What a script ran, as the call Codex makes when the model uses that tool directly. */
-function directCallOf(
+export function directCallOf(
   item: Json,
 ): { name: string; args: Json; output?: OutputContentPart[] } | undefined {
   switch (item.type) {
@@ -276,13 +378,23 @@ function directCallOf(
         args: { input: patchOf(isObj(item.changes) ? item.changes : {}) },
         output: [item.stderr, item.stdout].flatMap(partsOf),
       };
-    case "McpToolCall":
+    case "McpToolCall": {
       if (!str(item.server) || !str(item.tool)) return undefined;
+      const { content, structuredContent }: Json = isObj(item.result)
+        ? item.result
+        : {};
+      const parts = partsOf(content);
+      const shown = parts.filter((p) => p.type !== "text" || p.text?.trim());
+      const hasText = shown.some((p) => p.type === "text");
       return {
         name: `mcp__${item.server}__${item.tool}`,
         args: isObj(item.arguments) ? item.arguments : {},
-        output: partsOf(isObj(item.result) ? item.result.content : undefined),
+        output:
+          structuredContent != null && !hasText
+            ? [...shown, jsonPart(structuredContent)]
+            : parts,
       };
+    }
     case "ImageView":
       return { name: "view_image", args: { path: pathOf(item.path) } };
     case "Extension":
@@ -300,6 +412,8 @@ function directCallOf(
   }
 }
 
+const exitOf = (code: number) => `exit code ${code}`;
+
 /** Ends an action: its output, and a failure when its exit code says so. */
 function end(
   action: Action,
@@ -311,11 +425,11 @@ function end(
   if (at) action.end_time = at;
   if (exitCode !== undefined && exitCode !== 0) {
     action.errored = true;
-    action.error = { message: `exit code ${exitCode}` };
+    action.error = { message: exitOf(exitCode) };
   }
 }
 
-const timeOf = (ms: unknown) =>
+export const timeOf = (ms: unknown) =>
   typeof ms === "number" ? (new Date(ms).toJSON() ?? undefined) : undefined;
 
 /** A call of one of Codex's tools. */
@@ -369,9 +483,17 @@ function addCall({ action, step, ran }: Script, call: Action) {
   ran.push(call);
 }
 
-/** The lines an action printed, without the ones Codex starts a script's output with. */
-const linesOf = (action: Action) =>
-  (action.output ?? [])
+const RESULT_FIELDS = new Set([
+  "chunk_id",
+  "wall_time_seconds",
+  "exit_code",
+  "original_token_count",
+  "output",
+]);
+
+/** The lines of an output, without the ones Codex starts a script's output with. */
+const linesOf = (parts: OutputContentPart[] = []) =>
+  parts
     .map((part) => part.text ?? "")
     .join("\n")
     .replace(/^Script .*\nWall time .*\nOutput:\n/, "")
@@ -379,14 +501,51 @@ const linesOf = (action: Action) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-/** Shows a script after its calls when it failed, returned an image, or printed a line none of them did. */
+/** A finished command's whole result, where a script printed it as JSON. */
+function resultIn(text: string) {
+  if (!text.startsWith("{")) return undefined;
+  try {
+    const result: Json = JSON.parse(text);
+    const code = num(result.exit_code);
+    if (
+      typeof result.output !== "string" ||
+      code === undefined ||
+      !Object.keys(result).every((field) => RESULT_FIELDS.has(field))
+    )
+      return undefined;
+    return {
+      failure: code === 0 ? undefined : exitOf(code),
+      printed: result.output,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Shows a script after its calls when it failed, returned an image, or printed something none of them did: a line, or a result that isn't one command's whole output and exit code. */
 function keepScript({ action, step, ran }: Script) {
   if (step.actions!.includes(action)) return;
-  const shown = new Set(ran.flatMap(linesOf));
+  const commands = ran
+    .filter(({ name }) => name === "exec_command")
+    .map(({ errored, error, output }) => ({
+      failure: errored ? (error?.message ?? "unknown") : undefined,
+      printed: (output ?? []).map((part) => part.text ?? "").join("\n"),
+    }));
+  const rest = (action.output ?? []).filter((part) => {
+    const result = resultIn(part.text ?? "");
+    const at = commands.findIndex(
+      ({ failure, printed }) =>
+        failure === result?.failure && printed === result?.printed,
+    );
+    // Each command answers for one result.
+    if (at >= 0) commands.splice(at, 1);
+    return at < 0;
+  });
+  const shown = new Set(ran.flatMap(({ output }) => linesOf(output)));
   if (
     action.errored ||
-    action.output?.some((part) => part.type !== "text") ||
-    linesOf(action).some((line) => !shown.has(line))
+    rest.some((part) => part.type !== "text") ||
+    linesOf(rest).some((line) => !shown.has(line))
   )
     insertAfter(step, ran.at(-1)!, action);
 }
@@ -416,11 +575,19 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
   const cells = new Map<string, Script>();
   /** The agent step of the model call going on. */
   let open: Step | undefined;
+  /** The last agent step, until its tokens are counted. */
+  let uncounted: Step | undefined;
+  let previousTotal: number | undefined;
+  /** How many steps there were when the turn started. */
+  let turn = 0;
+  /** How the last turn ended, until somebody says something again. */
+  let outcome: TrajectoryStatus | undefined;
 
   const push = (step: Step) => {
     step.step_id = steps.length + 1;
     steps.push(step);
     changed.add(step);
+    if (step.source !== "system") outcome = undefined;
     return step;
   };
   const touch = (step: Step, at: string | undefined) => {
@@ -439,17 +606,18 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
       extend(open, at, n);
       return open;
     }
-    return (open = push({
+    open = push({
       step_id: 0,
       source: "agent",
       ...(at && { start_time: at, end_time: at }),
       ...(model && { model: { ...model } }),
       content: [],
       extensions: { [NAMESPACE]: { lines: [n, n] } },
-    }));
+    });
+    return (uncounted = open);
   };
   const lastAgent = () =>
-    [...steps].reverse().find((s) => s.source === "agent");
+    steps.slice(turn).findLast((s) => s.source === "agent");
   const addAction = (action: Action, at: string | undefined, n: number) => {
     const step = agentStep(at, n);
     (step.actions ??= []).push(action);
@@ -498,16 +666,28 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
     extend(script.step, at, n);
   };
 
-  const line = (text: string, n: number) => {
-    if (!text.trim()) return;
-    let o: Json;
-    try {
-      const v: unknown = JSON.parse(text);
-      if (!isObj(v)) return;
-      o = v;
-    } catch {
+  /** The message right above, until its item says who sent it: harness-launcher marks what is all its own text. */
+  let heard: { text: string; said: Step[]; n: number } | undefined;
+  const markOwn = (item: Json) => {
+    const above = heard;
+    heard = undefined;
+    const isMarked = str(item.client_id)?.startsWith("harness-launcher:");
+    if (!above?.text || !isMarked || saidIn(item.content) !== above.text)
       return;
-    }
+    const { text, said, n } = above;
+    const own = launcherSteps(text, true);
+    said.forEach((step, i) => {
+      Object.assign(
+        step,
+        own ? stepFields(own[i]!, [n, n]) : { source: "system" },
+      );
+      changed.add(step);
+    });
+  };
+
+  const line = (text: string, n: number) => {
+    const o = parseObj(text);
+    if (!o) return;
     const at = str(o.timestamp);
     const p: Json = isObj(o.payload) ? o.payload : {};
     const ext = () => ({ [NAMESPACE]: { lines: [n, n] } });
@@ -528,8 +708,16 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
       cwd ??= str(p.cwd);
       return;
     }
+    if (o.type === "token_usage_record") {
+      const name = str(p.model);
+      if (open && !open.model && name) {
+        open.model = { name, provider: "openai" };
+        changed.add(open);
+      }
+      return;
+    }
     if (o.type === "compacted") {
-      open = undefined;
+      open = uncounted = undefined;
       push({
         step_id: 0,
         source: "system",
@@ -548,36 +736,80 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
           isObj(p.info) && isObj(p.info.last_token_usage)
             ? p.info.last_token_usage
             : undefined;
-        if (!open || !u) return;
+        if (!u) return;
+        const total =
+          isObj(p.info) && isObj(p.info.total_token_usage)
+            ? num(p.info.total_token_usage.total_tokens)
+            : undefined;
+        const repeated = total !== undefined && total === previousTotal;
+        previousTotal = total;
+        if (!uncounted) return;
+        // An interrupted answer can repeat the previous call's usage.
+        if (repeated) {
+          open = uncounted = undefined;
+          return;
+        }
         const [input, output, cached, reasoning] = [
           num(u.input_tokens),
           num(u.output_tokens),
           num(u.cached_input_tokens),
           num(u.reasoning_output_tokens),
         ];
-        open.metrics = {
+        uncounted.metrics = {
           ...(input !== undefined && { input_tokens: input }),
           ...(output !== undefined && { output_tokens: output }),
           ...(cached && { cache_read_tokens: cached }),
           ...(reasoning && { reasoning_tokens: reasoning }),
         };
-        touch(open, at);
-        open = undefined;
+        touch(uncounted, open && at);
+        open = uncounted = undefined;
+      } else if (p.type === "task_started" || p.type === "turn_started") {
+        open = uncounted = undefined;
+        turn = steps.length;
+        heard = undefined;
+      } else if (p.type === "thread_rolled_back") {
+        open = uncounted = undefined;
       } else if (p.type === "item_completed") {
-        addRan(p, at, n);
+        if (isObj(p.item) && p.item.type === "UserMessage") markOwn(p.item);
+        else addRan(p, at, n);
       } else if (
         p.type === "task_complete" ||
         p.type === "turn_complete" ||
         p.type === "turn_aborted"
       ) {
-        open = undefined;
+        open = uncounted = undefined;
         const last = lastAgent();
-        if (!last) return;
-        last.stop_reason =
-          p.type === "turn_aborted" ? "cancelled" : "completed";
-        changed.add(last);
+        const isStopped = p.type === "turn_aborted";
+        const error = turnError(p);
+        const stop = isStopped ? "cancelled" : error ? "errored" : "completed";
+        const said = steps.slice(turn);
+        if (error)
+          push({
+            step_id: 0,
+            source: "system",
+            ...(at && { start_time: at, end_time: at }),
+            content: [],
+            error,
+            extensions: ext(),
+          });
+        // A prompt that got no answer is still waiting for one.
+        const isWaiting =
+          said.findLast((s) => s.source !== "system")?.source === "user";
+        if (isStopped) outcome = "cancelled";
+        else if (error) outcome = "failed";
+        else outcome = isWaiting ? undefined : "completed";
+        // A stop also ends what was asked last and got no answer: a person's words, or else what came by itself.
+        const since = isStopped ? said : [];
+        const asked =
+          since.findLast((s) => s.source !== "system") ??
+          since.findLast((s) => !s.compaction && !s.error);
+        for (const step of new Set([last, asked])) {
+          if (!step) continue;
+          step.stop_reason = stop;
+          changed.add(step);
+        }
       } else if (p.type === "error" && str(p.message)) {
-        open = undefined;
+        open = uncounted = undefined;
         push({
           step_id: 0,
           source: "system",
@@ -590,6 +822,7 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
       return;
     }
     if (o.type !== "response_item") return;
+    heard = undefined;
     switch (p.type) {
       case "message": {
         const parts = partsOf(p.content);
@@ -605,13 +838,40 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
         }
         open = undefined;
         const first = parts.find((x) => x.type === "text")?.text ?? "";
-        const user = p.role === "user" && !CONTEXT.test(first);
+        const isNotice = first
+          .trimStart()
+          .startsWith("<subagent_notification>");
+        const user = p.role === "user" && !isNotice && !isForModel(p);
+        const text = saidIn(p.content);
+        const own = (user ? launcherSteps(text, false) : undefined)?.map(
+          (one) => stepFields(one, [n, n]),
+        );
+        const source = user ? "user" : "system";
+        const all = own ?? [{ source, content: parts, extensions: ext() }];
+        const said = all.map((fields) =>
+          push({
+            step_id: 0,
+            ...(at && { start_time: at, end_time: at }),
+            ...fields,
+          }),
+        );
+        if (user) heard = { text, said, n };
+        return;
+      }
+      case "agent_message": {
+        const text = agentWords(p.content);
+        if (!text) return;
+        open = undefined;
+        const from = str(p.author);
+        const channel = {
+          source: "codex",
+          attributes: { ...(from && { from }) },
+          body: text,
+        };
         push({
           step_id: 0,
-          source: user ? "user" : "system",
           ...(at && { start_time: at, end_time: at }),
-          content: parts,
-          extensions: ext(),
+          ...stepFields({ source: "user", text, channel }, [n, n]),
         });
         return;
       }
@@ -737,6 +997,7 @@ export function codexFold({ path, session }: CodexFoldOptions): LogFold {
         session_id: session,
         trajectory_id: session,
         trajectory: {
+          ...(outcome && { status: outcome }),
           agent: {
             name: "codex",
             ...(version && { version }),

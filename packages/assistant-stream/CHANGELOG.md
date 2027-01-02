@@ -1,5 +1,23 @@
 # assistant-stream
 
+## 0.3.67
+
+### Patch Changes
+
+- [#12042](https://github.com/assistant-ui/assistant-ui/pull/12042) [`32b1bad`](https://github.com/assistant-ui/assistant-ui/commit/32b1badbf644fda0f267c254a7702a1fa63853c2) - fix(assistant-stream): a warning or info error no longer blocks the final message status, so a frontend tool call after one can continue the run ([@jimmyallinai](https://github.com/jimmyallinai))
+
+## 0.3.66
+
+### Patch Changes
+
+- [#11962](https://github.com/assistant-ui/assistant-ui/pull/11962) [`d121e49`](https://github.com/assistant-ui/assistant-ui/commit/d121e49ad2bbd976701b459e5dd3a8139e6bc7be) - fix: a backend tool result that arrives after its tool call ended no longer fails the stream ([@greglum](https://github.com/greglum))
+
+- [#11695](https://github.com/assistant-ui/assistant-ui/pull/11695) [`09a14d6`](https://github.com/assistant-ui/assistant-ui/commit/09a14d63714ec0e1a993c066c28a18bafa62783c) - clarify how `SSEEventDecoder` distinguishes an empty event name from a missing field and how to dispatch both as `message` ([@chrikrah](https://github.com/chrikrah))
+
+- [#11818](https://github.com/assistant-ui/assistant-ui/pull/11818) [`ad65368`](https://github.com/assistant-ui/assistant-ui/commit/ad6536816f73950c3094eb2092d8f4bb0cb4c25e) - keep Unicode characters intact at the preview limit in decoder warnings and errors. ([@okisdev](https://github.com/okisdev))
+
+- [#11892](https://github.com/assistant-ui/assistant-ui/pull/11892) [`69618b5`](https://github.com/assistant-ui/assistant-ui/commit/69618b5d1bec655df351fded8a7e063a212d596c) - keep a retried tool call and its result after a step reset when the stream omits the message ID. ([@okisdev](https://github.com/okisdev))
+
 ## 0.3.65
 
 ### Patch Changes

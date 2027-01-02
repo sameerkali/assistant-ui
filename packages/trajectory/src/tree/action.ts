@@ -1,4 +1,4 @@
-import type { Action } from "../types.ts";
+import type { Action, OutputContentPart } from "../types.ts";
 import { MESSAGE_NAMESPACE } from "../convert/claude-code-channels.ts";
 import { trajectoryActionFailed } from "./document.ts";
 import type { CallStatus, ToolKind } from "./nodes.ts";
@@ -9,11 +9,17 @@ export const str = (value: unknown) =>
 export const capitalize = (word: string) =>
   word[0]!.toUpperCase() + word.slice(1);
 
+/** A media part as the label the message pages use, without its bytes. */
+export const mediaLabel = (part: Pick<OutputContentPart, "source">) =>
+  part.source ? `[${part.source.media_type}]` : undefined;
+
 export const outputOf = (action: Action) =>
   (action.output ?? [])
     .map(
       (part) =>
-        part.text ?? (part.data ? JSON.stringify(part.data, null, 2) : ""),
+        part.text ||
+        mediaLabel(part) ||
+        (part.data ? JSON.stringify(part.data, null, 2) : ""),
     )
     .join("\n")
     .trim();
@@ -174,6 +180,7 @@ const TOOL_NAMES: Record<string, ToolKind> = {
   read_mcp_resource: "mcp",
   schedule: "timer",
   manage_task: "background",
+  askuserquestion: "ask",
   request_user_input: "ask",
   request_permissions: "ask",
   skill: "skill",
@@ -187,8 +194,8 @@ export function kindOf(action: Action): ToolKind {
   if (canonical?.subagent) return "task";
   if (canonical?.mcp || name.startsWith("mcp__")) return "mcp";
   if (canonical?.skill_activate) return "skill";
-  const named = TOOL_NAMES[name.toLowerCase()];
-  if (named) return named;
+  const known = name.toLowerCase();
+  if (Object.hasOwn(TOOL_NAMES, known)) return TOOL_NAMES[known]!;
   if (canonical?.file_write) {
     return canonical.file_write.operation === "create" ? "write" : "edit";
   }

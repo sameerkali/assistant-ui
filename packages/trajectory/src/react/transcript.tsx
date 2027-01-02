@@ -17,6 +17,7 @@ import {
   BookOpenTextIcon,
   BotIcon,
   BrainIcon,
+  CircleAlertIcon,
   FilePenIcon,
   FilePlusIcon,
   FileTextIcon,
@@ -39,6 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { totalsLine } from "../format.ts";
+import { stopsOf, type Stops } from "../tree/background.ts";
 import {
   taskState,
   textOf,
@@ -57,7 +59,16 @@ import { ShortPaths } from "./command-lines.tsx";
 import { cn, Prose } from "./content.tsx";
 import { InlineDiff } from "./file-diff.tsx";
 import { TaskChip, Todos, Totals } from "./progress.tsx";
-import { Block, Folded, ICON, ROW, STATE_COLOR, Thought } from "./rows.tsx";
+import {
+  Block,
+  Folded,
+  ICON,
+  QUIET_OPACITY,
+  ROW,
+  RUNNING,
+  STATE_COLOR,
+  Thought,
+} from "./rows.tsx";
 import { ShellCommand } from "./shell-command.tsx";
 import { TaskNoticeRow } from "./tasks.tsx";
 import {
@@ -243,12 +254,12 @@ function Turns({
   });
 }
 
-function SystemRow({
+export function SystemRow({
   step,
   calls,
 }: {
-  step: StepNode;
-  calls: TreeIndex["calls"];
+  step: Pick<StepNode, "children" | "stepId">;
+  calls: ReadonlySet<string>;
 }) {
   return step.children.map((child, i) =>
     child.type !== "root" ? null : child.data.part === "system" ? (
@@ -256,6 +267,7 @@ function SystemRow({
         key={i}
         text={textOf(child)}
         tag={child.data.tag}
+        failed={child.data.failed}
         stepId={step.stepId}
       />
     ) : child.data.part === "reminder" ? (
@@ -304,10 +316,12 @@ function ReminderRow({ text }: { text: string }) {
 function SystemText({
   text,
   tag,
+  failed,
   stepId,
 }: {
   text: string;
   tag: string | undefined;
+  failed: true | undefined;
   stepId: number | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -322,10 +336,29 @@ function SystemText({
   }, [tag, stepId, fallback]);
   const [first = "", ...more] = text.split("\n");
   return (
-    <li aria-label="System" className="min-w-0">
-      <Block quiet icon={<BellIcon className={ICON} strokeWidth={1.5} />}>
+    <li aria-label={failed ? "System error" : "System"} className="min-w-0">
+      <Block
+        quiet={!failed}
+        icon={
+          failed ? (
+            <CircleAlertIcon
+              className={cn(ICON, STATE_COLOR.failed)}
+              strokeWidth={1.5}
+            />
+          ) : (
+            <BellIcon className={ICON} strokeWidth={1.5} />
+          )
+        }
+      >
         {more.length === 0 ? (
-          <p className="text-[12.5px] break-words">{first}</p>
+          <p
+            className={cn(
+              "text-[12.5px] break-words",
+              failed && STATE_COLOR.failed,
+            )}
+          >
+            {first}
+          </p>
         ) : (
           <>
             <button
@@ -334,14 +367,20 @@ function SystemText({
               {...(open && { "data-open": "" })}
               onClick={() => setOpen((was) => !was)}
               className={cn(
-                "focus-visible:ring-ring block w-full min-w-0 rounded-sm text-start text-[12.5px] outline-none focus-visible:ring-1",
-                open ? "break-words" : "truncate",
+                "focus-visible:ring-ring block w-full min-w-0 rounded-sm text-start text-[12.5px] break-words outline-none focus-visible:ring-1",
+                failed && STATE_COLOR.failed,
               )}
             >
-              {first}
+              {/* Safari doesn't clamp a button's own lines. */}
+              <span className={open ? "block" : "line-clamp-2"}>{first}</span>
             </button>
             {open ? (
-              <p className="text-muted-foreground mt-1 text-[12.5px] break-words whitespace-pre-wrap">
+              <p
+                className={cn(
+                  "mt-1 text-[12.5px] break-words whitespace-pre-wrap",
+                  failed ? STATE_COLOR.failed : "text-muted-foreground",
+                )}
+              >
                 {more.join("\n")}
               </p>
             ) : null}
@@ -391,7 +430,12 @@ function Calls({ calls, index }: { calls: CallNode[]; index: TreeIndex }) {
     <div className="flex flex-col gap-0.5">
       {calls.map((call) =>
         call.shell ? (
-          <ShellCommand key={call.id} call={call} shell={call.shell} />
+          <ShellCommand
+            key={call.id}
+            call={call}
+            shell={call.shell}
+            stops={index.stops}
+          />
         ) : (
           <ToolCall key={call.id} call={call}>
             {index.subagents.get(call.id)?.map((run) => (
@@ -455,11 +499,13 @@ interface TreeIndex {
   calls: ReadonlySet<string>;
   /** The subagents each call started, by the call's id. */
   subagents: ReadonlyMap<string, SubagentNode[]>;
+  stops: Stops;
 }
 
-function indexOf(tree: TrajectoryNode): TreeIndex {
+function indexOf(tree: TrajectoryNode, last: Stops | undefined): TreeIndex {
   const calls = new Set<string>();
   const subagents = new Map<string, SubagentNode[]>();
+  const parts: StepNode["children"] = [];
   const walk = (run: Run) => {
     for (const node of run.children) {
       if (node.type === "subagent") {
@@ -469,10 +515,11 @@ function indexOf(tree: TrajectoryNode): TreeIndex {
       }
       for (const child of node.children)
         if (child.type === "call") calls.add(child.id);
+      parts.push(...node.children);
     }
   };
   walk(tree);
-  return { calls, subagents };
+  return { calls, subagents, stops: stopsOf(parts, last) };
 }
 
 export type TrajectoryTreeTranscriptProps = Omit<
@@ -500,7 +547,11 @@ export function TrajectoryTreeTranscript({
   ...props
 }: TrajectoryTreeTranscriptProps) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const index = useMemo(() => tree && indexOf(tree), [tree]);
+  const stops = useRef<Stops>(undefined);
+  const index = useMemo(() => tree && indexOf(tree, stops.current), [tree]);
+  useInsertionEffect(() => {
+    stops.current = index?.stops;
+  }, [index]);
   const heard = useRef(onFallback);
   useInsertionEffect(() => {
     heard.current = onFallback;
@@ -533,6 +584,7 @@ export function TrajectoryTreeTranscript({
         <ol className="text-foreground mx-auto flex w-full max-w-[600px] flex-col gap-4 px-4 py-14 text-sm leading-[1.55]">
           {tree && index ? (
             <Turns
+              key={tree.id}
               run={tree}
               index={index}
               header={
@@ -573,7 +625,7 @@ function useCallFallback(call: CallNode) {
  * A tool call's row, `children` the steps of the subagents it started. Memoized, as ShellCommand is: a growing run
  * makes a new tree on every step, sharing each node that didn't change.
  */
-const ToolCall = memo(function ToolCall({
+export const ToolCall = memo(function ToolCall({
   call,
   children,
 }: {
@@ -587,7 +639,10 @@ const ToolCall = memo(function ToolCall({
   const trigger = opened === "returned" ? returned : row;
   const anchor = useMemo(() => anchorAt(trigger), [trigger]);
   useCallFallback(call);
-  const Icon = KIND_ICON[call.kind];
+  // A newer host can name a kind this page has no icon for.
+  const Icon = Object.hasOwn(KIND_ICON, call.kind)
+    ? KIND_ICON[call.kind]
+    : KIND_ICON.other;
   const { label, error } = call;
   const failed = call.status === "failed";
   const task = call.task ? taskState({ ...call, task: call.task }) : undefined;
@@ -602,7 +657,10 @@ const ToolCall = memo(function ToolCall({
       className={cn(
         "flex min-w-0 flex-col",
         call.read &&
-          "opacity-[0.48] transition-opacity duration-150 focus-within:opacity-100 hover:opacity-100",
+          cn(
+            QUIET_OPACITY,
+            "transition-opacity duration-150 focus-within:opacity-100 hover:opacity-100",
+          ),
       )}
     >
       <button
@@ -621,11 +679,17 @@ const ToolCall = memo(function ToolCall({
           className={cn(
             "flex h-[1lh] items-center",
             failed ? STATE_COLOR.failed : "text-muted-foreground",
+            call.status === "running" && RUNNING,
           )}
         >
           <Icon className={ICON} strokeWidth={1.5} />
         </span>
         <span className="min-w-0 break-words">
+          {call.status === "running" && !task ? (
+            <>
+              <span className="sr-only">Running:</span>{" "}
+            </>
+          ) : null}
           <span className="font-medium">{label.verb}</span>
           {label.subject ? (
             <>
@@ -633,7 +697,7 @@ const ToolCall = memo(function ToolCall({
               <span
                 className={cn(
                   "text-foreground/80",
-                  label.mono && "font-mono text-[12.5px] break-all",
+                  label.mono && "font-mono text-[12.5px]",
                 )}
               >
                 {label.mono ? (
@@ -648,10 +712,14 @@ const ToolCall = memo(function ToolCall({
             </>
           ) : null}
           {label.meta && hasMeta(label.meta) ? (
-            <span className="text-muted-foreground ms-2 text-xs whitespace-nowrap">
-              <MetaView meta={label.meta} />
-            </span>
+            <>
+              {" "}
+              <span className="text-muted-foreground ms-1 text-xs">
+                <MetaView meta={label.meta} />
+              </span>
+            </>
           ) : null}
+          {failed && !task ? <span className="sr-only">, failed</span> : null}
           {task ? <TaskChip task={task} /> : null}
           {nests ? (
             <span className="text-muted-foreground ms-2 text-xs">

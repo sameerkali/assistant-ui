@@ -1,5 +1,40 @@
 # create-assistant-ui
 
+## 0.0.114
+
+### Patch Changes
+
+- Updated dependencies [[`fa1f78a`](https://github.com/assistant-ui/assistant-ui/commit/fa1f78ac4c5deb61f25fdb0d007d7477040be50b)]:
+  - assistant-ui@0.0.151
+
+## 0.0.113
+
+### Patch Changes
+
+- Updated dependencies [[`fa9f69b`](https://github.com/assistant-ui/assistant-ui/commit/fa9f69b0f548618fa0e28bca0f195b7a740aaa80), [`b06966f`](https://github.com/assistant-ui/assistant-ui/commit/b06966fbf643fb36cffba6839fadf1fbfa26afe4), [`d2dfb91`](https://github.com/assistant-ui/assistant-ui/commit/d2dfb9176ae077e3a8f919aa72cc9fd55fdd256c)]:
+  - assistant-ui@0.0.150
+
+## 0.0.112
+
+### Patch Changes
+
+- Updated dependencies [[`bbacac4`](https://github.com/assistant-ui/assistant-ui/commit/bbacac464437d71f5ee3d94f4412ba74d1ccabbf), [`8d7c9ba`](https://github.com/assistant-ui/assistant-ui/commit/8d7c9ba0e0cd2fd9deb68653815dace4e7b1150a)]:
+  - assistant-ui@0.0.149
+
+## 0.0.111
+
+### Patch Changes
+
+- Updated dependencies [[`c6c05dc`](https://github.com/assistant-ui/assistant-ui/commit/c6c05dc5812fbda4c0acb6af3a122e4fc6f50ac8), [`0fa7d04`](https://github.com/assistant-ui/assistant-ui/commit/0fa7d04d045cb77f9b7dfb79e53a35a4757d7e06)]:
+  - assistant-ui@0.0.148
+
+## 0.0.110
+
+### Patch Changes
+
+- Updated dependencies [[`fe2577a`](https://github.com/assistant-ui/assistant-ui/commit/fe2577a7a966e5406c4818f9b10068f71e601fbe), [`456907d`](https://github.com/assistant-ui/assistant-ui/commit/456907d57223213e761f3c27ade493aab645f91b), [`6756d04`](https://github.com/assistant-ui/assistant-ui/commit/6756d04c9ea3b6d0346aa169a9a0ecf1aa9b3a25), [`7289455`](https://github.com/assistant-ui/assistant-ui/commit/7289455bb1eff66e6e1d3d19fe44eaead9449f40), [`1494e22`](https://github.com/assistant-ui/assistant-ui/commit/1494e222c8893e2902ace437adb925e54d2b5843), [`fe8ccdc`](https://github.com/assistant-ui/assistant-ui/commit/fe8ccdc0900c851c1c2f6aad0f704ecc806ed4ea), [`8148c41`](https://github.com/assistant-ui/assistant-ui/commit/8148c4107f2b90a387cf90d03f3f7bab87a3ac85), [`4119c0d`](https://github.com/assistant-ui/assistant-ui/commit/4119c0dca664fddc299921593c49fd72a164e1c2)]:
+  - assistant-ui@0.0.147
+
 ## 0.0.109
 
 ### Patch Changes

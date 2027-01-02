@@ -1,5 +1,28 @@
 # @assistant-ui/react-a2a
 
+## 0.2.64
+
+### Patch Changes
+
+- [#12007](https://github.com/assistant-ui/assistant-ui/pull/12007) [`c8fcaf1`](https://github.com/assistant-ui/assistant-ui/commit/c8fcaf1661a95cd2ee558f2839f2e03d360b4127) - keep the conversation context when an agent replies with a message instead of a task. ([@dante01yoon](https://github.com/dante01yoon))
+
+- [#12056](https://github.com/assistant-ui/assistant-ui/pull/12056) [`6487396`](https://github.com/assistant-ui/assistant-ui/commit/648739621be89cc577829e10b9611122743ae2b6) - fix(react-a2a): task filters, page size and history limits now reach A2A servers ([@kim-fung](https://github.com/kim-fung))
+- Updated dependencies [[`f39f66d`](https://github.com/assistant-ui/assistant-ui/commit/f39f66de882ff170bb4d7306a0e39fa885cd61cd), [`e8af39c`](https://github.com/assistant-ui/assistant-ui/commit/e8af39c347e5ba8ae0d02e2dc22cebc54af7d2d7), [`32b1bad`](https://github.com/assistant-ui/assistant-ui/commit/32b1badbf644fda0f267c254a7702a1fa63853c2)]:
+  - @assistant-ui/generative-ui@0.0.22
+  - assistant-stream@0.3.67
+
+## 0.2.63
+
+### Patch Changes
+
+- [#11820](https://github.com/assistant-ui/assistant-ui/pull/11820) [`c94d434`](https://github.com/assistant-ui/assistant-ui/commit/c94d434ef25769239aebecab855a2b85b7ad6bd4) - keep Unicode characters intact when a skipped SSE frame is shortened in an A2A diagnostic. ([@okisdev](https://github.com/okisdev))
+
+- [#11740](https://github.com/assistant-ui/assistant-ui/pull/11740) [`88497f2`](https://github.com/assistant-ui/assistant-ui/commit/88497f238909bde97880181c69bced723498d0f4) - trim declared media types before choosing attachment and data URL fallbacks so whitespace cannot hide a file's type ([@jimmyallinai](https://github.com/jimmyallinai))
+- Updated dependencies [[`20971e8`](https://github.com/assistant-ui/assistant-ui/commit/20971e8c12ccaa74a42169aa80ebfbc8d73b0b14), [`639dbfa`](https://github.com/assistant-ui/assistant-ui/commit/639dbfa2c205cae8f54193c6e3fd9e55b27a9544), [`88497f2`](https://github.com/assistant-ui/assistant-ui/commit/88497f238909bde97880181c69bced723498d0f4), [`8f47a2e`](https://github.com/assistant-ui/assistant-ui/commit/8f47a2e6c6bfcbda31b56d4d42864ff47be9a664), [`704dc0a`](https://github.com/assistant-ui/assistant-ui/commit/704dc0a7c85c9b373f5f49605e639a5f3d0cc584), [`70cf765`](https://github.com/assistant-ui/assistant-ui/commit/70cf7655e22dc9c4ac96a091a058c1cb02cf93ad), [`1a44e89`](https://github.com/assistant-ui/assistant-ui/commit/1a44e898326d48946d91d1ff5058a39f8807a5dd), [`9f83130`](https://github.com/assistant-ui/assistant-ui/commit/9f8313069656d5b78d0e59dc1287ae32d0d9dee5), [`5d0236c`](https://github.com/assistant-ui/assistant-ui/commit/5d0236ca038dd8c39627402c454fa4840fd52f81), [`d121e49`](https://github.com/assistant-ui/assistant-ui/commit/d121e49ad2bbd976701b459e5dd3a8139e6bc7be), [`054e434`](https://github.com/assistant-ui/assistant-ui/commit/054e43446ddaebd7a40727f94e4c534278303501), [`8660590`](https://github.com/assistant-ui/assistant-ui/commit/86605908e2cae7e2f6552904b3fe3dc7e4508d91), [`6f3d1ed`](https://github.com/assistant-ui/assistant-ui/commit/6f3d1ed51f0b1897471125a4aa166367c9f06be5), [`3850931`](https://github.com/assistant-ui/assistant-ui/commit/385093177507a8c0f68179717abeb302a4d1977c), [`09a14d6`](https://github.com/assistant-ui/assistant-ui/commit/09a14d63714ec0e1a993c066c28a18bafa62783c), [`ad65368`](https://github.com/assistant-ui/assistant-ui/commit/ad6536816f73950c3094eb2092d8f4bb0cb4c25e), [`69618b5`](https://github.com/assistant-ui/assistant-ui/commit/69618b5d1bec655df351fded8a7e063a212d596c)]:
+  - @assistant-ui/generative-ui@0.0.21
+  - @assistant-ui/core@0.3.48
+  - assistant-stream@0.3.66
+
 ## 0.2.62
 
 ### Patch Changes

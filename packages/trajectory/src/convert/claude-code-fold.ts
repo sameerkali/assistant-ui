@@ -18,6 +18,7 @@
 // The document doesn't depend on when it was made: a trajectory still running reads as running (convert marks an
 // old one "interrupted" for the pages that read it whole). Every step keeps its own model; the trajectory's model is
 // the one most output came from.
+import { isObj, num, parseObj, str, toJson, type Json } from "./json.ts";
 import { lineCounts } from "./line-counts.ts";
 import type {
   Action,
@@ -29,21 +30,15 @@ import type {
   StepMetrics,
   TrajectoryWithSteps,
 } from "../types.ts";
+import { withoutTag } from "../tree/scan.ts";
 import { NAMESPACE, finish, type LogFold, type Usage } from "./shared.ts";
 import { clipText } from "../clipText.ts";
 import {
   MESSAGE_NAMESPACE,
   channelSteps,
+  stepFields,
   type ChannelMemo,
 } from "./claude-code-channels.ts";
-
-export type Json = Record<string, any>;
-export const isObj = (v: unknown): v is Json =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-export const str = (v: unknown): string | undefined =>
-  typeof v === "string" ? v : undefined;
-const num = (v: unknown): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
 /** An Anthropic usage as a trajectory counts it: input inclusive of the cache reads and writes. */
 export function usageFrom(u: unknown): Usage | undefined {
@@ -64,13 +59,9 @@ function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content))
     return content
-      .map((c) =>
-        isObj(c) && typeof c.text === "string" ? c.text : JSON.stringify(c),
-      )
+      .map((c) => (isObj(c) && typeof c.text === "string" ? c.text : toJson(c)))
       .join("\n");
-  return content === undefined || content === null
-    ? ""
-    : JSON.stringify(content);
+  return content === undefined || content === null ? "" : toJson(content);
 }
 
 /** A message's content (a string, or blocks) as output parts: text, images and documents; anything else as data. */
@@ -118,6 +109,23 @@ function changed(before = "", after = ""): [added: number, deleted: number] {
   return [add, del];
 }
 
+/** Why a call has no output of its own, by what its result's line says: of several results it doesn't say whose it is. */
+function endedOf({ toolDenialKind: kind, permissionDecision: made }: Json) {
+  if (isObj(made) && made.decision === "reject") return "denied";
+  if (kind === "permission-rule") return "denied";
+  return kind === "user-rejected" ? "stopped" : undefined;
+}
+
+/** The texts of an object, by their names. */
+const textsIn = (value: unknown): Record<string, string> | undefined =>
+  isObj(value)
+    ? Object.fromEntries(
+        Object.entries(value).filter(
+          (one): one is [string, string] => typeof one[1] === "string",
+        ),
+      )
+    : undefined;
+
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
 /** An MCP tool's name, `mcp__<server>__<tool>`: the server up to the first `__` after it, the tool the rest. */
@@ -146,8 +154,8 @@ function withoutAgentTags(text: string): string {
   return out + text.slice(last);
 }
 
-/** A tool call's canonical overlay, for the tools Claude Code ships. */
-function canonicalOf(
+/** A tool call's canonical overlay, for the tools Claude Code ships and any MCP server's (T3 Code records the same names). */
+export function canonicalOf(
   name: string,
   input: Json,
   cwd: string | undefined,
@@ -359,10 +367,13 @@ const queuedPrompt = (o: Json): string | unknown[] | undefined => {
     ? prompt
     : undefined;
 };
-const isStepLine = (o: Json) =>
-  STEP_TYPES.has(o.type) || queuedPrompt(o) !== undefined;
+export const isStepLine = (o: Json) =>
+  !isFiller(o) && (STEP_TYPES.has(o.type) || queuedPrompt(o) !== undefined);
+/** The id a prompt taken in mid-turn was sent with: its own line has another. */
+export const sentIdOf = (o: Json): string | undefined =>
+  queuedPrompt(o) === undefined ? undefined : str(o.attachment.source_uuid);
 /** A queued prompt's line as the user line it stands for. */
-function asUser(o: Json): Json {
+export function asUser(o: Json): Json {
   const prompt = queuedPrompt(o);
   if (prompt === undefined) return o;
   const origin =
@@ -402,6 +413,37 @@ function asUser(o: Json): Json {
   }
   return { ...meta, message: { role: "user", content: prompt } };
 }
+/** What Claude Code tells the model beside a message, and nobody else. */
+const FOR_THE_MODEL = ["system-reminder", "local-command-caveat"];
+/** Where a picture that stands in the message above is kept. */
+const PICTURE = /^\s*\[Image: source: [^\n]*\]\s*$/;
+export const isOnlyReminders = (text: string) =>
+  text.trim() !== "" &&
+  (PICTURE.test(text) || FOR_THE_MODEL.reduce(withoutTag, text).trim() === "");
+/** The text of a message that is one text block and nothing else. */
+const onlyBlock = ({ message }: Json): string | undefined =>
+  isObj(message) &&
+  Array.isArray(message.content) &&
+  message.content.length === 1 &&
+  isObj(message.content[0])
+    ? str(message.content[0].text)
+    : undefined;
+export const STOPPED = /^\[Request interrupted by user(?: for tool use)?\]$/;
+/**
+ * The line Claude Code writes when it is stopped. It is a user line: what sets it apart from a person's same words is
+ * that those come as a string, or name what sent them.
+ */
+export const isStop = (o: Json) =>
+  o.type === "user" &&
+  o.promptSource === undefined &&
+  (o.rowSource === undefined || o.rowSource === "harness") &&
+  STOPPED.test((onlyBlock(o) ?? "").trim());
+/** The answer Claude Code fills in when a person goes on after a cut-off one. No model said it. */
+const isFiller = (o: Json) =>
+  o.type === "assistant" &&
+  isObj(o.message) &&
+  o.message.model === "<synthetic>" &&
+  onlyBlock(o) === "No response requested.";
 const later = (a: string | undefined, b: string | undefined) =>
   !a ? b : !b ? a : Date.parse(b) > Date.parse(a) ? b : a;
 
@@ -431,8 +473,8 @@ export interface ClaudeCodeFoldOptions {
   session: string;
   /** A sub-agent's log: its id, its agent-<id>.meta.json, and the trajectory that started it. */
   sub?: { id: string; meta?: Json; parent: string };
-  /** A tool's saved output, tool-results/<name> of the session, when the reader has it; one it gets later goes to toolResult. */
-  persisted?: (name: string) => string | undefined;
+  /** A tool's saved output, tool-results/<name> of the session, when the reader has it; one it gets later goes to toolResult. `call`: the call it is the output of. */
+  persisted?: (name: string, call: string) => string | undefined;
 }
 
 /** One line of a log as the path sees it: a node of the uuid tree. */
@@ -581,6 +623,8 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
       ? [Math.min(x.lines[0], n), Math.max(x.lines[1], n)]
       : [n, n];
   };
+  /** The steps the model was to answer: a prompt, a task's end, a channel's message, but no note or reminder. */
+  const asks = new WeakSet<Step>();
   /** What channel blocks taught about later ones (claude-code-channels.ts): the board owner's name. */
   const channelMemo: ChannelMemo = {};
   const push = (s: Step, n: number, line: number) => {
@@ -819,6 +863,31 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
       ((branch = o.gitBranch), setters.push(line));
     const at = str(o.timestamp);
 
+    if (isStop(raw)) {
+      // It decides only what was unfinished: the last answer, or what was asked since.
+      const above = steps.findLastIndex((s) => s.source === "agent");
+      const last = steps[above];
+      const isOver =
+        !!last?.error || (!!last?.stop_reason && last.stop_reason !== "tools");
+      if (last && !isOver) {
+        last.stop_reason = "cancelled";
+        touch(last, line);
+      }
+      const isLate = isOver && !steps.slice(above + 1).some((s) => asks.has(s));
+      push(
+        {
+          step_id: 0,
+          source: "system",
+          ...(at && { start_time: at, end_time: at }),
+          content: [{ type: "text", text: onlyBlock(raw)! }],
+          ...(!isLate && { stop_reason: "cancelled" }),
+        },
+        n,
+        line,
+      );
+      return;
+    }
+
     if (type === "assistant" && isObj(o.message)) {
       const m = o.message;
       const id = str(m.id) ?? `line-${n}`;
@@ -964,9 +1033,14 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
             (isObj(o.toolUseResult)
               ? str(o.toolUseResult.persistedOutputPath)
               : undefined) ?? /saved to: (.+)/.exec(preview)?.[1]?.trim();
-          const name = saved?.split("/").pop();
+          const last = saved?.split(/[/\\]/).pop();
+          // A file of the session's own folder, by its name alone.
+          const name = last === "." || last === ".." ? undefined : last;
           const full = name
-            ? options.persisted?.(`${dir}/tool-results/${name}`)
+            ? options.persisted?.(
+                `${dir}/tool-results/${name}`,
+                String(c.tool_use_id),
+              )
             : undefined;
           if (full !== undefined) {
             parts = [{ type: "text", text: full }];
@@ -986,6 +1060,15 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
           action.error = { message: clipText(preview, 2000) };
         }
         if (at) action.end_time = at;
+        const ended = results.length === 1 ? endedOf(o) : undefined;
+        const answers = isObj(o.toolUseResult)
+          ? textsIn(o.toolUseResult.answers)
+          : undefined;
+        if (ended || answers)
+          Object.assign(((action.extensions ??= {})[NAMESPACE] ??= {}), {
+            ...(ended && { ended }),
+            ...(answers && { answers }),
+          });
         const agentId = isObj(o.toolUseResult)
           ? str(o.toolUseResult.agentId)
           : undefined;
@@ -1035,28 +1118,29 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
         return;
       }
       // A channel's notifications (claude-code-channels.ts): a person's message as theirs, any other as a system row.
-      const channels = channelSteps(text, channelMemo);
+      const origin = o.queued?.origin ?? o.origin;
+      const isChannel = isObj(origin) && origin.kind === "channel";
+      const channels = channelSteps(text, channelMemo, isChannel);
       if (channels) {
         for (const c of channels)
-          push(
-            {
-              step_id: 0,
-              source: c.source,
-              ...(at && { start_time: at, end_time: at }),
-              content: [{ type: "text", text: c.text }],
-              extensions: {
-                [NAMESPACE]: { channel: c.channel },
-                ...(c.via && { [MESSAGE_NAMESPACE]: { via: c.via } }),
+          asks.add(
+            push(
+              {
+                step_id: 0,
+                ...(at && { start_time: at, end_time: at }),
+                ...stepFields(c),
               },
-            },
-            n,
-            line,
+              n,
+              line,
+            ),
           );
         return;
       }
-      push(
+      const sentId = o.isMeta === true ? undefined : sentIdOf(raw);
+      const step = push(
         {
           step_id: 0,
+          ...(sentId && { event_ids: [sentId] }),
           source:
             o.isMeta === true || o.promptSource === "system"
               ? "system"
@@ -1070,6 +1154,7 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
         n,
         line,
       );
+      if (step.source === "user" || !isOnlyReminders(text)) asks.add(step);
       return;
     }
 
@@ -1139,20 +1224,10 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
     else if (o.type === "cost-state") cost = num(o.totalCostUSD) ?? cost;
   };
 
-  const parse = (text: string): Json | undefined => {
-    if (!text.trim()) return undefined;
-    try {
-      const o: unknown = JSON.parse(text);
-      return isObj(o) ? o : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
   const fold: ClaudeCodeFold = {
     line(text, n) {
       if (replay) throw new Error("claudeCodeFold: replay the lines first");
-      const o = parse(text);
+      const o = parseObj(text);
       if (!o) return;
       note(o);
       const line = place(o, n);
@@ -1187,7 +1262,7 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
           }
         resetSteps();
       }
-      const o = parse(text);
+      const o = parseObj(text);
       if (o) {
         note(o);
         const uuid = str(o.uuid);
@@ -1320,13 +1395,13 @@ export function claudeCodeFold(options: ClaudeCodeFoldOptions): ClaudeCodeFold {
   return fold;
 }
 
-function messageOf(o: Json): string | undefined {
+export function messageOf(o: Json): string | undefined {
   return o.type === "assistant" && isObj(o.message)
     ? str(o.message.id)
     : undefined;
 }
 
-function answersOf(o: Json): string[] | undefined {
+export function answersOf(o: Json): string[] | undefined {
   if (
     o.type !== "user" ||
     !isObj(o.message) ||

@@ -1,5 +1,17 @@
 # @assistant-ui/store
 
+## 0.3.28
+
+### Patch Changes
+
+- [#11948](https://github.com/assistant-ui/assistant-ui/pull/11948) [`90f63c3`](https://github.com/assistant-ui/assistant-ui/commit/90f63c332415323821f1a746d1aa46a174158ad6) - fix: switching conversations while a sent message is still scrolling opens the next one at its latest message. ([@PohTeyToe](https://github.com/PohTeyToe))
+
+## 0.3.27
+
+### Patch Changes
+
+- [#11643](https://github.com/assistant-ui/assistant-ui/pull/11643) [`f4f2c97`](https://github.com/assistant-ui/assistant-ui/commit/f4f2c971b9ea5eba4a562c48050b9e23fe20dfbe) - `useAuiState` selectors that rerun after a store update now cost less: each tracked read collects into fresh arrays instead of truncating a shared buffer. ([@bnb](https://github.com/bnb))
+
 ## 0.3.26
 
 ### Patch Changes
